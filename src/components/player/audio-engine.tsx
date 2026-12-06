@@ -14,7 +14,7 @@ function Engine() {
   const onError = useCallback(() => {
     toast.error(t("player.error"), {
       id: "player-error",
-      action: { label: t("player.retry"), onClick: () => usePlayerStore.getState().load(true) },
+      action: { label: t("player.retry"), onClick: () => usePlayerStore.getState().retry() },
     });
   }, [t]);
   useEffect(() => {

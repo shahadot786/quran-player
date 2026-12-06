@@ -29,7 +29,8 @@ type PlayerState = {
   sleep: SleepTimer;
   loop: Loop;
   playQueue: (queue: Track[], index?: number, options?: PlayOptions) => void;
-  load: (autoplay: boolean, resumeRatio?: number) => void;
+  load: (autoplay: boolean, resumeRatio?: number, resumeTime?: number) => void;
+  retry: () => void;
   play: () => void;
   pause: () => void;
   toggle: () => void;
@@ -89,15 +90,17 @@ export const usePlayerStore = create<PlayerState>()(
         get().load(autoplay, resumeRatio);
       },
 
-      load: (autoplay, ratio) => {
+      load: (autoplay, ratio, resumeTime) => {
         const track = selectCurrentTrack(get());
         const audio = getAudio();
         if (!track || !audio) return;
         const saved = get().positions[trackKey(track)];
-        resumeAt = saved?.time ?? 0;
+        resumeAt = resumeTime ?? saved?.time ?? 0;
         resumeRatio = ratio ?? null;
         const { rate } = useSettingsStore.getState();
         audio.src = trackUrl(track);
+        // Assigning the same src again is ignored by some browsers, so a retry needs an explicit reload.
+        audio.load();
         audio.defaultPlaybackRate = rate;
         audio.playbackRate = rate;
         set({ status: "loading", currentTime: resumeAt, duration: saved?.duration ?? 0, loop: NO_LOOP });
@@ -105,6 +108,12 @@ export const usePlayerStore = create<PlayerState>()(
           useLibraryStore.getState().addHistory(track);
           audio.play().catch(() => set({ isPlaying: false }));
         }
+      },
+
+      retry: () => {
+        const { currentTime } = get();
+        get().savePosition();
+        get().load(true, undefined, currentTime);
       },
 
       play: () => {

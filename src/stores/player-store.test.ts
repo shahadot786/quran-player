@@ -78,6 +78,33 @@ describe("resume points", () => {
   });
 });
 
+describe("retry after a playback error", () => {
+  beforeEach(() => player().playQueue(queue, 0));
+
+  it("reloads the same file and resumes from where it stopped", () => {
+    player().sync({ currentTime: 42, duration: 100 });
+    fake.play.mockClear();
+    fake.load.mockClear();
+
+    player().retry();
+
+    expect(fake.src).toBe("https://server.example/alafasy/001.mp3");
+    expect(fake.load).toHaveBeenCalled();
+    expect(fake.play).toHaveBeenCalled();
+    expect(player()).toMatchObject({ status: "loading", currentTime: 42 });
+    expect(consumeResume(100)).toBe(42);
+  });
+
+  it("does nothing when there is no track", () => {
+    player().reset();
+    fake.load.mockClear();
+
+    player().retry();
+
+    expect(fake.load).not.toHaveBeenCalled();
+  });
+});
+
 describe("navigation", () => {
   beforeEach(() => player().playQueue(queue, 0));
 

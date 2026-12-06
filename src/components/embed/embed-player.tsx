@@ -66,7 +66,7 @@ export function EmbedPlayer({
         {failed && (
           <p role="alert" className="text-sm text-destructive">
             {player("error")}{" "}
-            <button type="button" onClick={() => usePlayerStore.getState().load(true)} className="font-medium underline underline-offset-2">
+            <button type="button" onClick={() => usePlayerStore.getState().retry()} className="font-medium underline underline-offset-2">
               {player("retry")}
             </button>
           </p>
