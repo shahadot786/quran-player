@@ -14,6 +14,11 @@ const SAVE_INTERVAL_MS = 5000;
 const STATS_FLUSH_MS = 10000;
 const MAX_TICK_SECONDS = 1.5;
 const SKIP_SECONDS = 10;
+const MAX_RECOVERY_ATTEMPTS = 3;
+const RECOVERY_DELAY_MS = 700;
+const STABLE_PLAY_MS = 30_000;
+// A source change aborts the load in progress and reports it as an error; that is not a playback failure.
+const MEDIA_ERR_ABORTED = 1;
 
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
@@ -31,6 +36,11 @@ export function useAudioEngine(onError: () => void) {
     let pendingSeconds = 0;
     let lastFlush = performance.now();
     let completedKey: string | null = null;
+    let recoveryKey: string | null = null;
+    let recoveryAttempts = 0;
+    let recoveryPending = false;
+    let recoveryTimer: number | null = null;
+    let playingSince: number | null = null;
     const recorder = new PlaybackRecorder((batch) => useProgressStore.getState().applyPlayback(batch));
 
     const flushStats = () => {
@@ -52,10 +62,25 @@ export function useAudioEngine(onError: () => void) {
       audio.playbackRate = rate;
     };
 
+    const cancelRecovery = () => {
+      if (recoveryTimer !== null) {
+        window.clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+      }
+      recoveryPending = false;
+    };
+
     const onLoadedMetadata = () => {
       const duration = audio.duration;
       const resume = consumeResume(duration);
       if (resume > 0 && resume < duration * COMPLETE_RATIO) audio.currentTime = resume;
+      const track = selectCurrentTrack(player.getState());
+      const key = track ? trackKey(track) : null;
+      if (key !== recoveryKey) {
+        cancelRecovery();
+        recoveryKey = key;
+        recoveryAttempts = 0;
+      }
       completedKey = null;
       player.getState().sync({ duration, status: "ready" });
     };
@@ -97,23 +122,54 @@ export function useAudioEngine(onError: () => void) {
     const onPlay = () => player.getState().sync({ isPlaying: true });
     const onPlaying = () => {
       lastTick = performance.now();
+      playingSince = performance.now();
+      cancelRecovery();
       player.getState().sync({ status: "ready", isPlaying: true });
     };
     const onPause = () => {
+      cancelRecovery();
       lastTick = null;
+      playingSince = null;
       flushStats();
       player.getState().sync({ isPlaying: false });
       player.getState().savePosition();
     };
     const onWaiting = () => player.getState().sync({ status: "loading" });
     const onEnded = () => {
+      cancelRecovery();
       flushStats();
       player.getState().handleEnded();
     };
     const onAudioError = () => {
-      if (!audio.src) return;
-      player.getState().sync({ status: "error", isPlaying: false });
-      onError();
+      if (!audio.src || recoveryPending) return;
+      if (audio.error?.code === MEDIA_ERR_ABORTED) return;
+      const state = player.getState();
+      if (!selectCurrentTrack(state)) return;
+      if (!state.isPlaying) {
+        state.sync({ status: "error", isPlaying: false });
+        onError();
+        return;
+      }
+
+      // Dropped CDN connections are common on long surahs, so resume instead of stopping on the first error.
+      if (playingSince !== null && performance.now() - playingSince >= STABLE_PLAY_MS) recoveryAttempts = 0;
+      playingSince = null;
+      if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+        flushStats();
+        state.savePosition();
+        state.sync({ status: "error", isPlaying: false });
+        onError();
+        return;
+      }
+
+      recoveryAttempts += 1;
+      recoveryPending = true;
+      state.sync({ status: "loading" });
+      recoveryTimer = window.setTimeout(() => {
+        recoveryTimer = null;
+        recoveryPending = false;
+        player.getState().retry();
+      }, RECOVERY_DELAY_MS * recoveryAttempts);
     };
     const onPageHide = () => {
       flushStats();
@@ -164,6 +220,7 @@ export function useAudioEngine(onError: () => void) {
     return () => {
       recorder.flush();
       window.clearInterval(sleepInterval);
+      cancelRecovery();
       unsubscribeSettings();
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("timeupdate", onTimeUpdate);

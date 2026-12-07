@@ -31,9 +31,18 @@ const serwist = new Serwist({
     {
       matcher: ({ url }) => url.pathname.endsWith(".mp3"),
       handler: async ({ request }) => {
-        const cached = await caches.open(AUDIO_CACHE).then((cache) => cache.match(request.url));
-        if (!cached) return fetch(request);
-        return request.headers.has("range") ? createPartialResponse(request, cached) : cached;
+        try {
+          const cache = await caches.open(AUDIO_CACHE);
+          const cached = await cache.match(request.url);
+          if (cached) {
+            const response = request.headers.has("range") ? await createPartialResponse(request, cached) : cached;
+            // A corrupt or outdated copy should fall back to the network instead of stopping playback.
+            if (response.status !== 416) return response;
+          }
+        } catch {
+          // Cache failures should never block streaming.
+        }
+        return fetch(request);
       },
     },
     ...defaultCache,

@@ -58,7 +58,9 @@ export async function downloadTrack(track: Track, onProgress: (ratio: number) =>
   const cache = await caches.open(AUDIO_CACHE);
   await cache.put(
     url,
-    new Response(blob, { headers: { "Content-Type": "audio/mpeg", "Content-Length": String(blob.size) } }),
+    new Response(blob, {
+      headers: { "Content-Type": "audio/mpeg", "Content-Length": String(blob.size), "Accept-Ranges": "bytes" },
+    }),
   );
   await navigator.storage?.persist?.().catch(() => false);
 
